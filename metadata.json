@@ -1,0 +1,6 @@
+{
+  "name": "Calendrier Tunisie",
+  "description": "Calendrier grégorien et hégirien tunisien hors ligne, sans compte, bilingue français/arabe avec jours fériés, événements, congés RH et export PDF/ICS/JSON.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
