@@ -84,7 +84,8 @@ fun DashboardScreen(
     onNavigateTab: (AppTab) -> Unit,
     onEditEvent: (CalendarEventEntity) -> Unit,
     onOpenRegionPicker: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTogglePrayerNotifications: (() -> Unit)? = null
 ) {
     val isArabic = state.settings.isArabic
     val today = state.today
@@ -197,7 +198,10 @@ fun DashboardScreen(
                     prayerTimes = todayPrayers,
                     isToday = true,
                     isArabic = isArabic,
-                    onSelectRegionClick = onOpenRegionPicker
+                    onSelectRegionClick = onOpenRegionPicker,
+                    prayerNotificationsEnabled = state.settings.notificationsEnabled &&
+                        state.settings.prayerNotificationsEnabled,
+                    onTogglePrayerNotifications = onTogglePrayerNotifications
                 )
             }
 

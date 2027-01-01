@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.date.HijriCalculationMethod
+import com.example.core.prayer.PrayerType
 import com.example.data.local.AppLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -23,8 +24,12 @@ data class AppSettings(
     val hijriOffsetDays: Int = 0,
     val workingDays: Set<Int> = setOf(1, 2, 3, 4, 5), // ISO 1=Mon .. 7=Sun
     val notificationsEnabled: Boolean = true,
+    val prayerNotificationsEnabled: Boolean = true,
+    val enabledPrayerTypes: Set<PrayerType> = DEFAULT_ENABLED_PRAYERS,
+    val prayerNotifyMinutesBefore: Int = 0,
     val holidayNotificationsEnabled: Boolean = true,
     val holidayNotifyDaysBefore: Int = 1,
+    val leaveNotificationsEnabled: Boolean = true,
     val pinHash: String = "",
     val defaultReminderTime: String = "09:00",
     val prayerRegionId: String = "tunis",
@@ -33,6 +38,17 @@ data class AppSettings(
 ) {
     val isArabic: Boolean get() = language == AppLanguage.AR
     val hasPin: Boolean get() = pinHash.isNotEmpty()
+
+    companion object {
+        val OBLIGATORY_PRAYERS: List<PrayerType> = listOf(
+            PrayerType.FAJR,
+            PrayerType.DHUHR,
+            PrayerType.ASR,
+            PrayerType.MAGHRIB,
+            PrayerType.ISHA
+        )
+        val DEFAULT_ENABLED_PRAYERS: Set<PrayerType> = OBLIGATORY_PRAYERS.toSet()
+    }
 }
 
 class PreferencesRepository(private val context: Context) {
@@ -44,8 +60,12 @@ class PreferencesRepository(private val context: Context) {
         val HIJRI_OFFSET = intPreferencesKey("hijri_offset_days")
         val WORKING_DAYS = stringPreferencesKey("working_days_csv")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val PRAYER_NOTIFICATIONS = booleanPreferencesKey("prayer_notifications_enabled")
+        val ENABLED_PRAYER_TYPES = stringPreferencesKey("enabled_prayer_types_csv")
+        val PRAYER_NOTIFY_MINUTES_BEFORE = intPreferencesKey("prayer_notify_minutes_before")
         val HOLIDAY_NOTIFICATIONS = booleanPreferencesKey("holiday_notifications")
         val HOLIDAY_NOTIFY_DAYS = intPreferencesKey("holiday_notify_days_before")
+        val LEAVE_NOTIFICATIONS = booleanPreferencesKey("leave_notifications_enabled")
         val PIN_HASH = stringPreferencesKey("local_admin_pin_hash")
         val DEFAULT_REMINDER_TIME = stringPreferencesKey("default_reminder_time")
         val PRAYER_REGION_ID = stringPreferencesKey("prayer_region_id")
@@ -76,6 +96,21 @@ class PreferencesRepository(private val context: Context) {
             .toSet()
             .ifEmpty { setOf(1, 2, 3, 4, 5) }
 
+        val enabledPrayersRaw = prefs[Keys.ENABLED_PRAYER_TYPES]
+        val enabledPrayers = if (enabledPrayersRaw == null) {
+            AppSettings.DEFAULT_ENABLED_PRAYERS
+        } else {
+            enabledPrayersRaw
+                .split(",")
+                .mapNotNull { token ->
+                    val trimmed = token.trim()
+                    if (trimmed.isEmpty()) null
+                    else runCatching { PrayerType.valueOf(trimmed) }.getOrNull()
+                }
+                .filter { it in AppSettings.OBLIGATORY_PRAYERS }
+                .toSet()
+        }
+
         AppSettings(
             language = lang,
             darkMode = prefs[Keys.DARK_MODE] ?: false,
@@ -83,8 +118,12 @@ class PreferencesRepository(private val context: Context) {
             hijriOffsetDays = (prefs[Keys.HIJRI_OFFSET] ?: 0).coerceIn(-2, 2),
             workingDays = workingDays,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            prayerNotificationsEnabled = prefs[Keys.PRAYER_NOTIFICATIONS] ?: true,
+            enabledPrayerTypes = enabledPrayers,
+            prayerNotifyMinutesBefore = (prefs[Keys.PRAYER_NOTIFY_MINUTES_BEFORE] ?: 0).coerceIn(0, 60),
             holidayNotificationsEnabled = prefs[Keys.HOLIDAY_NOTIFICATIONS] ?: true,
             holidayNotifyDaysBefore = (prefs[Keys.HOLIDAY_NOTIFY_DAYS] ?: 1).coerceIn(0, 14),
+            leaveNotificationsEnabled = prefs[Keys.LEAVE_NOTIFICATIONS] ?: true,
             pinHash = prefs[Keys.PIN_HASH] ?: "",
             defaultReminderTime = prefs[Keys.DEFAULT_REMINDER_TIME] ?: "09:00",
             prayerRegionId = prefs[Keys.PRAYER_REGION_ID] ?: "tunis",
@@ -117,12 +156,29 @@ class PreferencesRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
     }
 
+    suspend fun setPrayerNotificationsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.PRAYER_NOTIFICATIONS] = enabled }
+    }
+
+    suspend fun setEnabledPrayerTypes(types: Set<PrayerType>) {
+        val clean = types.filter { it in AppSettings.OBLIGATORY_PRAYERS }.joinToString(",") { it.name }
+        context.settingsDataStore.edit { it[Keys.ENABLED_PRAYER_TYPES] = clean }
+    }
+
+    suspend fun setPrayerNotifyMinutesBefore(minutes: Int) {
+        context.settingsDataStore.edit { it[Keys.PRAYER_NOTIFY_MINUTES_BEFORE] = minutes.coerceIn(0, 60) }
+    }
+
     suspend fun setHolidayNotificationsEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.HOLIDAY_NOTIFICATIONS] = enabled }
     }
 
     suspend fun setHolidayNotifyDaysBefore(days: Int) {
         context.settingsDataStore.edit { it[Keys.HOLIDAY_NOTIFY_DAYS] = days.coerceIn(0, 14) }
+    }
+
+    suspend fun setLeaveNotificationsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.LEAVE_NOTIFICATIONS] = enabled }
     }
 
     suspend fun setPrayerRegionId(regionId: String) {
@@ -150,8 +206,14 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.HIJRI_OFFSET] = settings.hijriOffsetDays.coerceIn(-2, 2)
             prefs[Keys.WORKING_DAYS] = settings.workingDays.filter { it in 1..7 }.sorted().joinToString(",").ifEmpty { "1,2,3,4,5" }
             prefs[Keys.NOTIFICATIONS_ENABLED] = settings.notificationsEnabled
+            prefs[Keys.PRAYER_NOTIFICATIONS] = settings.prayerNotificationsEnabled
+            prefs[Keys.ENABLED_PRAYER_TYPES] = settings.enabledPrayerTypes
+                .filter { it in AppSettings.OBLIGATORY_PRAYERS }
+                .joinToString(",") { it.name }
+            prefs[Keys.PRAYER_NOTIFY_MINUTES_BEFORE] = settings.prayerNotifyMinutesBefore.coerceIn(0, 60)
             prefs[Keys.HOLIDAY_NOTIFICATIONS] = settings.holidayNotificationsEnabled
             prefs[Keys.HOLIDAY_NOTIFY_DAYS] = settings.holidayNotifyDaysBefore.coerceIn(0, 14)
+            prefs[Keys.LEAVE_NOTIFICATIONS] = settings.leaveNotificationsEnabled
             prefs[Keys.PRAYER_REGION_ID] = settings.prayerRegionId
             prefs[Keys.PRAYER_METHOD] = settings.prayerMethod.name
         }

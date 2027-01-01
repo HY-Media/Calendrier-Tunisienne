@@ -1,11 +1,15 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Restore
@@ -40,6 +46,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,10 +78,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.date.HijriCalculationMethod
 import com.example.core.holidays.ResolvedHoliday
 import com.example.core.i18n.AppStrings
+import com.example.core.prayer.PrayerType
 import com.example.data.local.AppLanguage
+import com.example.data.prefs.AppSettings
 import com.example.data.prefs.PreferencesRepository
 import com.example.notifications.ReminderScheduler
 import com.example.ui.MainUiState
@@ -91,8 +105,13 @@ fun SettingsScreen(
     onOpenRegionPicker: () -> Unit,
     onSetPrayerMethod: (com.example.core.prayer.PrayerCalculationMethod) -> Unit,
     onSetNotificationsEnabled: (Boolean) -> Unit,
+    onSetPrayerNotificationsEnabled: (Boolean) -> Unit,
+    onTogglePrayerNotificationType: (PrayerType) -> Unit,
+    onSetPrayerNotifyMinutesBefore: (Int) -> Unit,
     onSetHolidayNotificationsEnabled: (Boolean) -> Unit,
     onSetHolidayNotifyDays: (Int) -> Unit,
+    onSetLeaveNotificationsEnabled: (Boolean) -> Unit,
+    onSendTestNotification: (Boolean) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
     onExportIcs: () -> Unit,
@@ -106,11 +125,26 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
     val isArabic = state.settings.isArabic
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val ext = LocalExtendedColors.current
     var showGuide by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var notifPermissionGranted by remember {
         mutableStateOf(ReminderScheduler.hasNotificationPermission(context))
+    }
+    var exactAlarmAllowed by remember {
+        mutableStateOf(ReminderScheduler.canScheduleExactAlarms(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifPermissionGranted = ReminderScheduler.hasNotificationPermission(context)
+                exactAlarmAllowed = ReminderScheduler.canScheduleExactAlarms(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -279,6 +313,7 @@ fun SettingsScreen(
                             Text(
                                 AppStrings.t(isArabic, "Activer les rappels locaux", "تفعيل التذكيرات المحلية"),
                                 style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
                                 modifier = Modifier.weight(1f)
                             )
                             Switch(
@@ -289,9 +324,146 @@ fun SettingsScreen(
                                     } else {
                                         onSetNotificationsEnabled(enabled)
                                     }
-                                }
+                                },
+                                modifier = Modifier.testTag("settings_notifications_master_switch")
                             )
                         }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifPermissionGranted) {
+                            OutlinedButton(
+                                onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(AppStrings.t(isArabic, "Autoriser les notifications", "السماح بالإشعارات"))
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        // Prayer Notifications Section
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    AppStrings.t(isArabic, "Alertes des prières (5 prières)", "تنبيهات الصلوات الخمس"),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    AppStrings.t(
+                                        isArabic,
+                                        "Notifications quotidiennes selon votre gouvernorat",
+                                        "إشعارات يومية حسب ولايتك المختارة"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = state.settings.prayerNotificationsEnabled,
+                                onCheckedChange = onSetPrayerNotificationsEnabled,
+                                enabled = state.settings.notificationsEnabled,
+                                modifier = Modifier.testTag("settings_prayer_notif_switch")
+                            )
+                        }
+
+                        if (state.settings.notificationsEnabled && state.settings.prayerNotificationsEnabled) {
+                            Text(
+                                text = AppStrings.t(isArabic, "Prières activées", "الصلوات المفعّلة"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.gold
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AppSettings.OBLIGATORY_PRAYERS.forEach { prayerType ->
+                                    val selected = prayerType in state.settings.enabledPrayerTypes
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onTogglePrayerNotificationType(prayerType) },
+                                        label = { Text(prayerType.displayName(isArabic), maxLines = 1) },
+                                        modifier = Modifier.testTag("prayer_chip_${prayerType.name.lowercase()}")
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = AppStrings.t(isArabic, "Moment de l'alerte", "توقيت التنبيه"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val leadOptions = listOf(0, 5, 10, 15, 30)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                leadOptions.forEach { mins ->
+                                    val label = if (mins == 0) {
+                                        AppStrings.t(isArabic, "À l'heure", "عند الوقت")
+                                    } else {
+                                        AppStrings.t(isArabic, "$mins min avant", "قبل $mins د")
+                                    }
+                                    FilterChip(
+                                        selected = state.settings.prayerNotifyMinutesBefore == mins,
+                                        onClick = { onSetPrayerNotifyMinutesBefore(mins) },
+                                        label = { Text(label, maxLines = 1) }
+                                    )
+                                }
+                            }
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !exactAlarmAllowed) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = ext.goldContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = AppStrings.t(
+                                                isArabic,
+                                                "Pour des horaires de prière à la minute près, autorisez les alarmes exactes.",
+                                                "للحصول على تنبيهات صلاة دقيقة بالثانية، فعّل إذن المنبّهات الدقيقة."
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ext.onGoldContainer
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                runCatching {
+                                                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                        data = Uri.parse("package:${context.packageName}")
+                                                    }
+                                                    context.startActivity(intent)
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(
+                                                AppStrings.t(isArabic, "Ouvrir les paramètres", "فتح الإعدادات"),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        // Holiday Notifications
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -325,6 +497,45 @@ fun SettingsScreen(
                                 steps = 6
                             )
                         }
+
+                        // Leave / Congé Notifications
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                AppStrings.t(isArabic, "Rappels des congés (RH)", "تذكيرات الإجازات"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = state.settings.leaveNotificationsEnabled,
+                                onCheckedChange = onSetLeaveNotificationsEnabled,
+                                enabled = state.settings.notificationsEnabled,
+                                modifier = Modifier.testTag("settings_leave_notif_switch")
+                            )
+                        }
+
+                        // Test Notification Buttons
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onSendTestNotification(true) },
+                                modifier = Modifier.weight(1f).testTag("test_prayer_notif_button")
+                            ) {
+                                Text(AppStrings.t(isArabic, "Tester prière", "تجربة صلاة"), maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onSendTestNotification(false) },
+                                modifier = Modifier.weight(1f).testTag("test_event_notif_button")
+                            ) {
+                                Text(AppStrings.t(isArabic, "Tester événement", "تجربة حدث"), maxLines = 1)
+                            }
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -344,8 +555,8 @@ fun SettingsScreen(
                                 Text(
                                     text = AppStrings.t(
                                         isArabic,
-                                        "Les notifications nécessitent l'autorisation système et peuvent être retardées par l'économie de batterie lorsque l'application est fermée.",
-                                        "تتطلب الإشعارات موافقة النظام وقد تتأخر بسبب وضع توفير البطارية عند إغلاق التطبيق."
+                                        "Les notifications locales fonctionnent hors ligne (prières, événements récurrents, jours fériés et congés). Elles peuvent être retardées par l'économie de batterie.",
+                                        "تعمل الإشعارات المحلية دون إنترنت (الصلاة، الأحداث المتكررة، الأعياد والإجازات). قد تتأخر بسبب وضع توفير البطارية."
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

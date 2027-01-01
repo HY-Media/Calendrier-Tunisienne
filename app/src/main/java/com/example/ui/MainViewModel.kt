@@ -12,6 +12,7 @@ import com.example.core.export.ExportManager
 import com.example.core.holidays.ResolvedHoliday
 import com.example.core.holidays.TunisiaHolidayEngine
 import com.example.core.i18n.AppStrings
+import com.example.core.prayer.PrayerType
 import com.example.data.CalendarRepository
 import com.example.data.local.AbsenceEntity
 import com.example.data.local.AppDatabase
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -169,7 +171,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
-        ReminderScheduler.ensureChannel(application, isArabic = false)
+        viewModelScope.launch {
+            rescheduleAllFromStorage()
+        }
+    }
+
+    fun handleNotificationIntent(targetTab: String?, targetDateIso: String?) {
+        if (targetTab.isNullOrBlank() && targetDateIso.isNullOrBlank()) return
+        val tab = runCatching {
+            if (targetTab != null) AppTab.valueOf(targetTab) else navState.value.currentTab
+        }.getOrDefault(navState.value.currentTab)
+        val date = targetDateIso?.let { GregorianDate.parseIso(it) }
+        navState.value = navState.value.copy(
+            currentTab = tab,
+            showSettings = false,
+            showAdmin = false,
+            selectedDate = date ?: navState.value.selectedDate,
+            displayedYear = date?.year ?: navState.value.displayedYear,
+            displayedMonth = date?.month ?: navState.value.displayedMonth
+        )
     }
 
     private fun emitMessage(fr: String, ar: String) {
@@ -280,11 +300,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val next = if (uiState.value.settings.language == AppLanguage.FR) AppLanguage.AR else AppLanguage.FR
             prefsRepo.setLanguage(next)
+            rescheduleAllFromStorage()
         }
     }
 
     fun setLanguage(lang: AppLanguage) {
-        viewModelScope.launch { prefsRepo.setLanguage(lang) }
+        viewModelScope.launch {
+            prefsRepo.setLanguage(lang)
+            rescheduleAllFromStorage()
+        }
     }
 
     fun toggleDarkMode() {
@@ -296,16 +320,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHijriMethod(method: HijriCalculationMethod) {
-        viewModelScope.launch { prefsRepo.setHijriMethod(method) }
+        viewModelScope.launch {
+            prefsRepo.setHijriMethod(method)
+            rescheduleAllFromStorage()
+        }
     }
 
     fun setHijriOffset(offset: Int) {
-        viewModelScope.launch { prefsRepo.setHijriOffset(offset) }
+        viewModelScope.launch {
+            prefsRepo.setHijriOffset(offset)
+            rescheduleAllFromStorage()
+        }
     }
 
     fun setPrayerRegion(regionId: String) {
         viewModelScope.launch {
             prefsRepo.setPrayerRegionId(regionId)
+            rescheduleAllFromStorage()
             val region = com.example.core.prayer.PrayerTimesEngine.regionById(regionId)
             emitMessage(
                 "Région de prière : ${region.nameFr}",
@@ -315,7 +346,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setPrayerMethod(method: com.example.core.prayer.PrayerCalculationMethod) {
-        viewModelScope.launch { prefsRepo.setPrayerMethod(method) }
+        viewModelScope.launch {
+            prefsRepo.setPrayerMethod(method)
+            rescheduleAllFromStorage()
+        }
     }
 
     fun toggleWorkingDay(isoDay: Int) {
@@ -334,8 +368,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.setNotificationsEnabled(enabled)
             if (enabled) {
-                rescheduleAllNotifications(uiState.value.settings.copy(notificationsEnabled = true))
+                rescheduleAllFromStorage()
+            } else {
+                ReminderScheduler.cancelAllNotifications(getApplication())
             }
+        }
+    }
+
+    fun setPrayerNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setPrayerNotificationsEnabled(enabled)
+            if (enabled) {
+                val settings = prefsRepo.settingsFlow.first()
+                ReminderScheduler.schedulePrayerNotifications(getApplication(), settings)
+                emitMessage(
+                    "Notifications de prière activées.",
+                    "تم تفعيل إشعارات أوقات الصلاة."
+                )
+            } else {
+                ReminderScheduler.cancelAllPrayerNotifications(getApplication())
+                emitMessage(
+                    "Notifications de prière désactivées.",
+                    "تم إيقاف إشعارات أوقات الصلاة."
+                )
+            }
+        }
+    }
+
+    fun togglePrayerNotificationType(type: PrayerType) {
+        if (type !in AppSettings.OBLIGATORY_PRAYERS) return
+        viewModelScope.launch {
+            val current = uiState.value.settings.enabledPrayerTypes.toMutableSet()
+            if (type in current) {
+                current.remove(type)
+            } else {
+                current.add(type)
+            }
+            prefsRepo.setEnabledPrayerTypes(current)
+            val settings = prefsRepo.settingsFlow.first()
+            ReminderScheduler.schedulePrayerNotifications(getApplication(), settings)
+        }
+    }
+
+    fun setPrayerNotifyMinutesBefore(minutes: Int) {
+        viewModelScope.launch {
+            prefsRepo.setPrayerNotifyMinutesBefore(minutes)
+            val settings = prefsRepo.settingsFlow.first()
+            ReminderScheduler.schedulePrayerNotifications(getApplication(), settings)
         }
     }
 
@@ -343,7 +422,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.setHolidayNotificationsEnabled(enabled)
             if (enabled) {
-                rescheduleAllNotifications(uiState.value.settings.copy(holidayNotificationsEnabled = true))
+                rescheduleAllFromStorage()
+            } else {
+                ReminderScheduler.cancelAllHolidayNotifications(getApplication())
             }
         }
     }
@@ -351,7 +432,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setHolidayNotifyDaysBefore(days: Int) {
         viewModelScope.launch {
             prefsRepo.setHolidayNotifyDaysBefore(days)
-            rescheduleAllNotifications(uiState.value.settings.copy(holidayNotifyDaysBefore = days))
+            rescheduleAllFromStorage()
+        }
+    }
+
+    fun setLeaveNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setLeaveNotificationsEnabled(enabled)
+            if (enabled) {
+                val settings = prefsRepo.settingsFlow.first()
+                val leaves = withContext(Dispatchers.IO) { repository.getAllLeavesOnce() }
+                ReminderScheduler.scheduleUpcomingLeaves(getApplication(), leaves, settings)
+            } else {
+                ReminderScheduler.cancelAllLeaveNotifications(getApplication())
+            }
+        }
+    }
+
+    fun sendTestNotification(isPrayer: Boolean) {
+        val sent = ReminderScheduler.sendTestNotification(
+            context = getApplication(),
+            settings = uiState.value.settings,
+            isPrayer = isPrayer
+        )
+        if (sent) {
+            emitMessage("Notification test envoyée.", "تم إرسال إشعار تجريبي.")
+        } else {
+            emitMessage(
+                "Autorisez d'abord les notifications système.",
+                "يرجى السماح بإشعارات النظام أولاً."
+            )
         }
     }
 
@@ -370,7 +480,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveEvent(event: CalendarEventEntity) {
         viewModelScope.launch {
             repository.saveEvent(event)
-            ReminderScheduler.scheduleEventReminder(getApplication(), event, uiState.value.settings)
+            val settings = prefsRepo.settingsFlow.first()
+            ReminderScheduler.scheduleEventReminder(getApplication(), event, settings)
             emitMessage("Événement enregistré.", "تم حفظ الحدث.")
         }
     }
@@ -394,6 +505,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             } else leave.dayCount
             repository.saveLeave(leave.copy(dayCount = count.coerceAtLeast(1)))
+            val settings = prefsRepo.settingsFlow.first()
+            val leaves = withContext(Dispatchers.IO) { repository.getAllLeavesOnce() }
+            ReminderScheduler.scheduleUpcomingLeaves(getApplication(), leaves, settings)
             emitMessage("Congé enregistré.", "تم حفظ العطلة.")
         }
     }
@@ -401,6 +515,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteLeave(id: String) {
         viewModelScope.launch {
             repository.deleteLeave(id)
+            val settings = prefsRepo.settingsFlow.first()
+            val leaves = withContext(Dispatchers.IO) { repository.getAllLeavesOnce() }
+            ReminderScheduler.scheduleUpcomingLeaves(getApplication(), leaves, settings)
             emitMessage("Congé supprimé.", "تم حذف العطلة.")
         }
     }
@@ -424,6 +541,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveHolidayOverride(override: HolidayOverrideEntity) {
         viewModelScope.launch {
             repository.saveHolidayOverride(override)
+            rescheduleAllFromStorage()
             emitMessage("Jour férié mis à jour.", "تم تحديث العطلة الرسمية.")
         }
     }
@@ -431,16 +549,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteHolidayOverride(id: String) {
         viewModelScope.launch {
             repository.deleteHolidayOverride(id)
+            rescheduleAllFromStorage()
             emitMessage("Modification supprimée.", "تم حذف التعديل.")
         }
     }
 
-    private fun rescheduleAllNotifications(settings: AppSettings) {
+    private suspend fun rescheduleAllFromStorage() {
         val ctx = getApplication<Application>()
-        ReminderScheduler.ensureChannel(ctx, settings.isArabic)
-        val state = uiState.value
-        state.events.forEach { ReminderScheduler.scheduleEventReminder(ctx, it, settings) }
-        ReminderScheduler.scheduleUpcomingHolidays(ctx, state.holidaysAroundToday, settings)
+        val settings = prefsRepo.settingsFlow.first()
+        val (events, leaves, overrides) = withContext(Dispatchers.IO) {
+            Triple(
+                repository.getAllEventsOnce(),
+                repository.getAllLeavesOnce(),
+                repository.getAllHolidayOverridesOnce()
+            )
+        }
+        val today = GregorianDate.todayInTunis()
+        val holidays = TunisiaHolidayEngine.holidaysAround(
+            today, settings.hijriMethod, settings.hijriOffsetDays, overrides
+        )
+        ReminderScheduler.rescheduleAll(ctx, settings, events, holidays, leaves)
     }
 
     // Export / Import (zero-permission SAF URIs)
@@ -565,7 +693,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllLocalData() {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
-            uiState.value.events.forEach { ReminderScheduler.cancelEventReminder(ctx, it.id) }
+            ReminderScheduler.cancelAllNotifications(ctx)
             repository.clearAllLocalData()
             prefsRepo.clearAll()
             navState.value = NavState()

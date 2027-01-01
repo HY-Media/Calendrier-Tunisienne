@@ -60,8 +60,12 @@ object ExportManager {
             put("hijriOffsetDays", settings.hijriOffsetDays)
             put("workingDays", JSONArray(settings.workingDays.sorted()))
             put("notificationsEnabled", settings.notificationsEnabled)
+            put("prayerNotificationsEnabled", settings.prayerNotificationsEnabled)
+            put("enabledPrayerTypes", JSONArray(settings.enabledPrayerTypes.map { it.name }))
+            put("prayerNotifyMinutesBefore", settings.prayerNotifyMinutesBefore)
             put("holidayNotificationsEnabled", settings.holidayNotificationsEnabled)
             put("holidayNotifyDaysBefore", settings.holidayNotifyDaysBefore)
+            put("leaveNotificationsEnabled", settings.leaveNotificationsEnabled)
             put("prayerRegionId", settings.prayerRegionId)
             put("prayerMethod", settings.prayerMethod.name)
         }
@@ -155,6 +159,19 @@ object ExportManager {
                 }
             }.ifEmpty { setOf(1, 2, 3, 4, 5) }
 
+            val prayersArr = s.optJSONArray("enabledPrayerTypes")
+            val enabledPrayers = if (prayersArr == null) {
+                AppSettings.DEFAULT_ENABLED_PRAYERS
+            } else {
+                buildSet {
+                    for (i in 0 until prayersArr.length()) {
+                        val name = prayersArr.optString(i)
+                        val pt = runCatching { com.example.core.prayer.PrayerType.valueOf(name) }.getOrNull()
+                        if (pt != null && pt in AppSettings.OBLIGATORY_PRAYERS) add(pt)
+                    }
+                }
+            }
+
             AppSettings(
                 language = runCatching { AppLanguage.valueOf(s.optString("language", "FR")) }.getOrDefault(AppLanguage.FR),
                 darkMode = s.optBoolean("darkMode", false),
@@ -164,8 +181,12 @@ object ExportManager {
                 hijriOffsetDays = s.optInt("hijriOffsetDays", 0).coerceIn(-2, 2),
                 workingDays = days,
                 notificationsEnabled = s.optBoolean("notificationsEnabled", true),
+                prayerNotificationsEnabled = s.optBoolean("prayerNotificationsEnabled", true),
+                enabledPrayerTypes = enabledPrayers,
+                prayerNotifyMinutesBefore = s.optInt("prayerNotifyMinutesBefore", 0).coerceIn(0, 60),
                 holidayNotificationsEnabled = s.optBoolean("holidayNotificationsEnabled", true),
                 holidayNotifyDaysBefore = s.optInt("holidayNotifyDaysBefore", 1).coerceIn(0, 14),
+                leaveNotificationsEnabled = s.optBoolean("leaveNotificationsEnabled", true),
                 prayerRegionId = s.optString("prayerRegionId", "tunis").ifBlank { "tunis" },
                 prayerMethod = runCatching {
                     com.example.core.prayer.PrayerCalculationMethod.valueOf(s.optString("prayerMethod", "TUNISIA_MINISTRY"))
