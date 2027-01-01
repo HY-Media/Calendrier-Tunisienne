@@ -19,11 +19,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -59,7 +62,9 @@ fun PrayerTimesCard(
     isToday: Boolean,
     isArabic: Boolean,
     onSelectRegionClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    prayerNotificationsEnabled: Boolean = false,
+    onTogglePrayerNotifications: (() -> Unit)? = null
 ) {
     val ext = LocalExtendedColors.current
     var nowMinutes by remember { mutableIntStateOf(PrayerTimesEngine.currentMinutesInTunis()) }
@@ -87,7 +92,7 @@ fun PrayerTimesCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header row: title + region selector chip
+            // Header row: title + notification bell + region selector chip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -130,31 +135,60 @@ fun PrayerTimesCard(
                     }
                 }
 
-                Surface(
-                    onClick = onSelectRegionClick,
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                    modifier = Modifier.testTag("prayer_region_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    if (onTogglePrayerNotifications != null) {
+                        IconButton(
+                            onClick = onTogglePrayerNotifications,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("prayer_notif_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (prayerNotificationsEnabled) {
+                                    Icons.Outlined.NotificationsActive
+                                } else {
+                                    Icons.Outlined.NotificationsOff
+                                },
+                                contentDescription = AppStrings.t(
+                                    isArabic,
+                                    if (prayerNotificationsEnabled) "Désactiver les alertes de prière" else "Activer les alertes de prière",
+                                    if (prayerNotificationsEnabled) "إيقاف تنبيهات الصلاة" else "تفعيل تنبيهات الصلاة"
+                                ),
+                                tint = if (prayerNotificationsEnabled) ext.gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onSelectRegionClick,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.testTag("prayer_region_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.LocationOn,
-                            contentDescription = AppStrings.t(isArabic, "Changer de région", "تغيير الولاية"),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = prayerTimes.region.displayName(isArabic),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocationOn,
+                                contentDescription = AppStrings.t(isArabic, "Changer de région", "تغيير الولاية"),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = prayerTimes.region.displayName(isArabic),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

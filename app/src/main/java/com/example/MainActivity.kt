@@ -1,5 +1,8 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -8,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -52,7 +56,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.date.GregorianDate
 import com.example.core.holidays.ResolvedHoliday
 import com.example.core.i18n.AppStrings
@@ -60,6 +63,8 @@ import com.example.data.local.AbsenceEntity
 import com.example.data.local.CalendarEventEntity
 import com.example.data.local.EventDomain
 import com.example.data.local.LeaveEntity
+import com.example.data.local.ReminderType
+import com.example.notifications.ReminderScheduler
 import com.example.ui.AppTab
 import com.example.ui.MainViewModel
 import com.example.ui.screens.CalendarScreen
@@ -76,6 +81,8 @@ import com.example.ui.sheets.LeaveEditorSheet
 import com.example.ui.theme.CalendrierTunisieTheme
 
 class MainActivity : ComponentActivity() {
+    private val mainViewModel: MainViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -88,9 +95,24 @@ class MainActivity : ComponentActivity() {
                 android.graphics.Color.TRANSPARENT
             )
         )
+        handleIntentDeepLink(intent)
         setContent {
-            val viewModel: MainViewModel = viewModel()
-            TunisiaCalendarApp(viewModel = viewModel)
+            TunisiaCalendarApp(viewModel = mainViewModel)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntentDeepLink(intent)
+    }
+
+    private fun handleIntentDeepLink(intent: Intent?) {
+        if (intent == null) return
+        val tab = intent.getStringExtra(ReminderScheduler.EXTRA_TARGET_TAB)
+        val dateIso = intent.getStringExtra(ReminderScheduler.EXTRA_TARGET_DATE_ISO)
+        if (!tab.isNullOrBlank() || !dateIso.isNullOrBlank()) {
+            mainViewModel.handleNotificationIntent(tab, dateIso)
         }
     }
 }
@@ -140,6 +162,18 @@ fun TunisiaCalendarApp(viewModel: MainViewModel) {
     var editingHoliday by remember { mutableStateOf<ResolvedHoliday?>(null) }
 
     var showRegionPicker by remember { mutableStateOf(false) }
+
+    var pendingEnablePrayerAlerts by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && pendingEnablePrayerAlerts) {
+            viewModel.setNotificationsEnabled(true)
+            viewModel.setPrayerNotificationsEnabled(true)
+        }
+        pendingEnablePrayerAlerts = false
+    }
 
     // Zero-permission SAF launchers for Backup / Export / Import
     val exportJsonLauncher = rememberLauncherForActivityResult(
@@ -205,8 +239,13 @@ fun TunisiaCalendarApp(viewModel: MainViewModel) {
                 onOpenRegionPicker = { showRegionPicker = true },
                 onSetPrayerMethod = viewModel::setPrayerMethod,
                 onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
+                onSetPrayerNotificationsEnabled = viewModel::setPrayerNotificationsEnabled,
+                onTogglePrayerNotificationType = viewModel::togglePrayerNotificationType,
+                onSetPrayerNotifyMinutesBefore = viewModel::setPrayerNotifyMinutesBefore,
                 onSetHolidayNotificationsEnabled = viewModel::setHolidayNotificationsEnabled,
                 onSetHolidayNotifyDays = viewModel::setHolidayNotifyDaysBefore,
+                onSetLeaveNotificationsEnabled = viewModel::setLeaveNotificationsEnabled,
+                onSendTestNotification = viewModel::sendTestNotification,
                 onExportJson = {
                     exportJsonLauncher.launch("calendrier_tunisie_backup_${state.today.formatIso()}.json")
                 },
@@ -327,7 +366,23 @@ fun TunisiaCalendarApp(viewModel: MainViewModel) {
                                     onToday = viewModel::goToToday,
                                     onNavigateTab = viewModel::selectTab,
                                     onEditEvent = ::openEditEvent,
-                                    onOpenRegionPicker = { showRegionPicker = true }
+                                    onOpenRegionPicker = { showRegionPicker = true },
+                                    onTogglePrayerNotifications = {
+                                        val currentlyOn = state.settings.notificationsEnabled &&
+                                            state.settings.prayerNotificationsEnabled
+                                        if (!currentlyOn &&
+                                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !ReminderScheduler.hasNotificationPermission(context)
+                                        ) {
+                                            pendingEnablePrayerAlerts = true
+                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else if (!currentlyOn) {
+                                            viewModel.setNotificationsEnabled(true)
+                                            viewModel.setPrayerNotificationsEnabled(true)
+                                        } else {
+                                            viewModel.setPrayerNotificationsEnabled(false)
+                                        }
+                                    }
                                 )
                                 AppTab.CALENDAR -> CalendarScreen(
                                     state = state,
@@ -402,6 +457,12 @@ fun TunisiaCalendarApp(viewModel: MainViewModel) {
                 onDismiss = { showEventSheet = false },
                 onSave = { ev ->
                     viewModel.saveEvent(ev)
+                    if (ev.reminderEnum != ReminderType.NONE &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !ReminderScheduler.hasNotificationPermission(context)
+                    ) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                     showEventSheet = false
                 }
             )
