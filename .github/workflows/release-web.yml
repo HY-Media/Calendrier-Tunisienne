@@ -1,0 +1,72 @@
+name: Build & Publish Web Zip
+
+on:
+  push:
+    tags:
+      - 'web-v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Target GitHub release tag to attach calendrier-tunisie-web.zip to'
+        required: true
+        default: 'v1.0.0-notifications-debug'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies and build React website
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package calendrier-tunisie-web.zip
+        run: |
+          (cd web && zip -r ../calendrier-tunisie-web.zip . -x "node_modules/*" -x ".git/*")
+          ls -lh calendrier-tunisie-web.zip
+
+      - name: Upload web zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: calendrier-tunisie-web.zip
+          path: calendrier-tunisie-web.zip
+
+      - name: Attach zip to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TARGET_TAG="${{ github.event.inputs.release_tag || 'v1.0.0-notifications-debug' }}"
+          if gh release view "$TARGET_TAG" >/dev/null 2>&1; then
+            gh release upload "$TARGET_TAG" calendrier-tunisie-web.zip --clobber
+          else
+            TAG="${GITHUB_REF_NAME}"
+            printf '%s\n' \
+              "React + Vite companion website for Calendrier Tunisie (\`${TAG}\`)." \
+              "" \
+              "### Contents" \
+              "- Source code (\`src/\`, \`public/\`, \`package.json\`, configs)" \
+              "- Ready-to-deploy production build (\`dist/\`)" \
+              "" \
+              "### Usage" \
+              "- Run locally: \`npm install && npm run dev\`" \
+              "- Deploy as-is: upload the contents of \`dist/\` to any static host." \
+              > web_release_notes.md
+            gh release create "$TAG" calendrier-tunisie-web.zip \
+              --prerelease \
+              --title "Calendrier Tunisie Web (${TAG})" \
+              --notes-file web_release_notes.md
+          fi
