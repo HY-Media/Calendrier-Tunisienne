@@ -62,8 +62,16 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" --clobber
           else
+            printf '%s\n' \
+              "Direct Android debug APK built automatically by GitHub Actions from \`${TAG}\`." \
+              "" \
+              "### Install on Android" \
+              "1. Download \`${ASSET}\` below." \
+              "2. Open it on your Android device (allow *Install unknown apps* if prompted)." \
+              "3. Grant **Notifications** permission (and **Alarms & reminders** on Android 12+ for exact prayer times)." \
+              > release_notes.md
             gh release create "$TAG" "$ASSET" \
               --prerelease \
               --title "Calendrier Tunisie ${TAG}" \
-              --notes "Direct Android debug APK built automatically by GitHub Actions.\n\n### Install on Android\n1. Download \`${ASSET}\` below.\n2. Open it on your Android device (allow *Install unknown apps* if prompted).\n3. Grant **Notifications** permission (and **Alarms & reminders** on Android 12+ for exact prayer times)."
+              --notes-file release_notes.md
           fi
